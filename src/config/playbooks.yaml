@@ -1,0 +1,164 @@
+# ── SAP-Salesforce Integration Playbooks ──
+# These are automated remediation playbooks for common integration issues.
+
+playbooks:
+  - name: "reset_sap_credential"
+    description: "Reset and rotate SAP RFC credentials for a failing connection"
+    triggers:
+      - pattern: "CREDENTIAL_FAILURE"
+      - pattern: "RFC_LOGON_FAILED"
+      - pattern: "CONNECTION_FAILURE"
+        context: "SAP"
+    severity: ["P1", "P2"]
+    steps:
+      - action: "validate_credential"
+        params:
+          system: "{system_id}"
+          user: "{user_name}"
+      - action: "rotate_credential"
+        params:
+          system: "{system_id}"
+          user: "{user_name}"
+          new_password: "{generate_password}"
+      - action: "test_connection"
+        params:
+          system: "{system_id}"
+      - action: "verify_message_flow"
+        params:
+          integration_id: "{integration_id}"
+      - action: "notify"
+        params:
+          channel: "sap-integration-alerts"
+          message: "Credential rotated for {system_id}/{user_name} — connection verified."
+    rollback:
+      - action: "restore_credential"
+        params:
+          system: "{system_id}"
+          user: "{user_name}"
+          previous_password: "{previous_password}"
+
+  - name: "reprocess_idoc"
+    description: "Reprocess a failed IDOC in SAP"
+    triggers:
+      - pattern: "IDOC_FAILURE"
+      - pattern: "IDOC_PROCESSING_ERROR"
+    severity: ["P1", "P2"]
+    steps:
+      - action: "get_idoc_details"
+        params:
+          idoc_number: "{idoc_number}"
+      - action: "analyze_idoc_error"
+        params:
+          idoc_number: "{idoc_number}"
+      - action: "repair_idoc_data"
+        params:
+          idoc_number: "{idoc_number}"
+          corrections: "{corrections}"
+      - action: "reprocess_idoc"
+        params:
+          idoc_number: "{idoc_number}"
+      - action: "confirm_idoc_status"
+        params:
+          idoc_number: "{idoc_number}"
+      - action: "notify"
+        params:
+          channel: "sap-integration-alerts"
+          message: "IDOC {idoc_number} reprocessed successfully."
+
+  - name: "resubmit_cpi_message"
+    description: "Resubmit a failed CPI message flow"
+    triggers:
+      - pattern: "CPI_MESSAGE_FAILURE"
+      - pattern: "MAPPING_ERROR"
+        context: "CPI"
+    severity: ["P2", "P3"]
+    steps:
+      - action: "get_message_log"
+        params:
+          message_id: "{message_id}"
+          integration_flow: "{integration_flow}"
+      - action: "analyze_error"
+        params:
+          message_id: "{message_id}"
+      - action: "resubmit_message"
+        params:
+          message_id: "{message_id}"
+      - action: "verify_delivery"
+        params:
+          message_id: "{message_id}"
+      - action: "notify"
+        params:
+          channel: "sap-integration-alerts"
+          message: "CPI message {message_id} resubmitted and delivered."
+
+  - name: "clear_salesforce_api_cache"
+    description: "Clear Salesforce API rate limit cache and retry"
+    triggers:
+      - pattern: "RATE_LIMIT"
+      - pattern: "API_LIMIT_EXCEEDED"
+    severity: ["P3"]
+    steps:
+      - action: "check_api_limits"
+        params:
+          org_id: "{org_id}"
+      - action: "clear_cache"
+        params:
+          cache_type: "api_limits"
+      - action: "wait"
+        params:
+          seconds: 30
+      - action: "retry_operation"
+        params:
+          operation_id: "{operation_id}"
+      - action: "notify"
+        params:
+          channel: "sf-integration-alerts"
+          message: "Salesforce API rate limit cleared — operation retried."
+
+  - name: "resolve_duplicate_records"
+    description: "Merge duplicate records created by integration sync failure"
+    triggers:
+      - pattern: "DUPLICATE_RECORD"
+      - pattern: "DUPLICATE_DETECTED"
+    severity: ["P3"]
+    steps:
+      - action: "identify_duplicates"
+        params:
+          object_type: "{object_type}"
+          external_id: "{external_id}"
+      - action: "merge_records"
+        params:
+          master_record_id: "{master_id}"
+          duplicate_record_ids: "{duplicate_ids}"
+      - action: "verify_sync"
+        params:
+          object_type: "{object_type}"
+          external_id: "{external_id}"
+      - action: "notify"
+        params:
+          channel: "sf-integration-alerts"
+          message: "Duplicates merged for {object_type}:{external_id}."
+
+  - name: "reconnect_salesforce_session"
+    description: "Re-establish Salesforce session after token expiry"
+    triggers:
+      - pattern: "SESSION_EXPIRED"
+      - pattern: "INVALID_SESSION_ID"
+      - pattern: "OAUTH_TOKEN_EXPIRED"
+    severity: ["P1", "P2"]
+    steps:
+      - action: "revoke_old_session"
+        params:
+          session_id: "{session_id}"
+      - action: "refresh_oauth_token"
+        params:
+          client_id: "{client_id}"
+          client_secret: "{client_secret}"
+      - action: "test_connection"
+        params:
+          endpoint: "query"
+          query: "SELECT Id FROM Account LIMIT 1"
+      - action: "notify"
+        params:
+          channel: "sf-integration-alerts"
+          message: "Salesforce session re-established — new token issued."

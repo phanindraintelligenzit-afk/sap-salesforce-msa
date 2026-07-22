@@ -1,0 +1,113 @@
+# ── SAP-Salesforce MSA Settings ──
+agent:
+  name: "SSMSA"
+  version: "1.0.0"
+  description: "SAP-Salesforce Integration Managed Service Agent"
+  log_level: "INFO"
+  mode: "triage"
+  llm:
+    provider: "openai"    # openai | anthropic | deepseek | local
+    model: "gpt-4o"
+    temperature: 0.1
+    max_tokens: 4096
+    timeout: 60
+
+  # Run interval for scheduled tasks (seconds)
+  poll_interval: 300       # 5 minutes
+  health_check_interval: 600  # 10 minutes
+  kb_sync_interval: 3600     # 1 hour
+
+triage:
+  # Confidence threshold for auto-classification (0.0 - 1.0)
+  auto_classify_threshold: 0.85
+
+  # If confidence < threshold, ticket goes to human review
+  human_review_queue: "ssmsa-human-review"
+
+  # Categories for ticket classification
+  categories:
+    - name: "CONNECTION_FAILURE"
+      description: "SAP-Salesforce connection or integration flow failure"
+      priority: "P1"
+    - name: "DATA_SYNC_ERROR"
+      description: "Data synchronization mismatch between SAP and Salesforce"
+      priority: "P2"
+    - name: "CREDENTIAL_EXPIRY"
+      description: "Expired or invalid credentials for integration"
+      priority: "P2"
+    - name: "IDOC_FAILURE"
+      description: "IDOC processing failure in SAP"
+      priority: "P1"
+    - name: "MAPPING_ERROR"
+      description: "Field mapping or transformation error in middleware"
+      priority: "P3"
+    - name: "PERFORMANCE_DEGRADATION"
+      description: "Slow integration response times"
+      priority: "P3"
+    - name: "SCHEMA_CHANGE"
+      description: "Schema change in SAP or Salesforce affecting integration"
+      priority: "P2"
+    - name: "RATE_LIMIT"
+      description: "API rate limit exceeded"
+      priority: "P3"
+    - name: "DUPLICATE_RECORD"
+      description: "Duplicate records created across systems"
+      priority: "P3"
+    - name: "UNKNOWN"
+      description: "Unclassified issue — requires human review"
+      priority: "P3"
+
+monitoring:
+  # Health check endpoints
+  sap_cpi:
+    enabled: true
+    check_interval: 300
+    timeout: 30
+
+  salesforce:
+    enabled: true
+    check_interval: 300
+    timeout: 30
+
+  # Thresholds
+  alert_on_failure_count: 3
+  alert_on_latency_ms: 5000
+  alert_cooldown_minutes: 15
+
+playbooks:
+  # Auto-execute playbooks for known issues
+  auto_execute: true
+  require_approval: true
+  approval_timeout_minutes: 10
+
+slas:
+  p1:
+    response_time_minutes: 15
+    resolution_time_minutes: 120
+  p2:
+    response_time_minutes: 30
+    resolution_time_minutes: 480
+  p3:
+    response_time_minutes: 60
+    resolution_time_minutes: 1440
+
+notifications:
+  channels:
+    - type: "slack"
+      enabled: true
+    - type: "email"
+      enabled: true
+    - type: "webhook"
+      enabled: false
+      url: ""
+
+database:
+  url: "postgresql+asyncpg://user:pass@localhost:5432/ssmsa"
+  pool_size: 10
+  max_overflow: 20
+
+vectorstore:
+  type: "chroma"
+  persist_dir: "./data/chroma"
+  collection_name: "ssmsa_knowledge_base"
+  embedding_model: "all-MiniLM-L6-v2"
