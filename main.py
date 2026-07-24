@@ -5,6 +5,8 @@ Usage:
     python main.py --mode triage          # Run ticket triage agent
     python main.py --mode monitor         # Run integration health monitor
     python main.py --mode playbook        # Execute a specific playbook
+    python main.py --mode sla             # Run SLA dashboard
+    python main.py --mode metrics         # Start Prometheus metrics exporter
     python main.py --mode all             # Run all agents
     python main.py --mode interactive     # Interactive CLI mode
 """
@@ -24,6 +26,9 @@ from src.agents.triage_agent import TriageAgent
 from src.agents.health_monitor import HealthMonitor
 from src.agents.playbook_engine import PlaybookEngine
 from src.agents.kb_agent import KnowledgeBaseAgent
+from src.agents.sla_dashboard import SLADashboard
+from src.agents.multi_tenant import MultiTenantManager
+from src.agents.metrics import MetricsExporter
 from src.integrations.notifier import Notifier
 from src.integrations.slack_client import SlackClient
 
@@ -73,6 +78,39 @@ async def run_kb_sync(config: dict, logger: logging.Logger):
     logger.info("Knowledge base sync complete.")
 
 
+async def run_sla_dashboard(config: dict, logger: logging.Logger):
+    """Run SLA dashboard with sample metrics."""
+    logger.info("Starting SLA Dashboard...")
+    sla = SLADashboard(config)
+    demo_tickets = [
+        {"id": "TKT-001", "severity": "P1", "client_id": "default", "created_at": __import__("datetime").datetime.now(__import__("datetime").timezone.utc)},
+        {"id": "TKT-002", "severity": "P2", "client_id": "default", "created_at": __import__("datetime").datetime.now(__import__("datetime").timezone.utc)},
+        {"id": "TKT-003", "severity": "P3", "client_id": "default", "created_at": __import__("datetime").datetime.now(__import__("datetime").timezone.utc)},
+    ]
+    metrics = sla.get_dashboard_metrics(demo_tickets)
+    logger.info(f"SLA Dashboard: {metrics['compliance_rate']}% compliance across {metrics['total_tickets']} tickets")
+    print(f"\nSLA Dashboard Summary:")
+    print(f"  Total Tickets: {metrics['total_tickets']}")
+    print(f"  Compliance Rate: {metrics['compliance_rate']}%")
+    print(f"  Breaches: {metrics['breached']}")
+    print(f"  By Severity: {metrics['by_severity']}")
+
+
+async def run_metrics_exporter(config: dict, logger: logging.Logger):
+    """Start Prometheus metrics exporter."""
+    logger.info("Starting Metrics Exporter...")
+    metrics = MetricsExporter(config)
+    metrics.initialize()
+    port = config.get("monitoring", {}).get("prometheus_port", 8000)
+    await metrics.start_server(port=port)
+    logger.info(f"Metrics exporter running on port {port} — press Ctrl+C to stop")
+    try:
+        while True:
+            await asyncio.sleep(60)
+    except asyncio.CancelledError:
+        logger.info("Metrics exporter stopped")
+
+
 async def run_all(config: dict, logger: logging.Logger):
     """Run all agent components concurrently."""
     logger.info("Starting all SSMSA agents...")
@@ -81,6 +119,8 @@ async def run_all(config: dict, logger: logging.Logger):
     monitor = HealthMonitor(config)
     engine = PlaybookEngine(config)
     kb = KnowledgeBaseAgent(config)
+    metrics = MetricsExporter(config)
+    metrics.initialize()
 
     await asyncio.gather(
         triage.initialize(),
@@ -88,6 +128,10 @@ async def run_all(config: dict, logger: logging.Logger):
         engine.initialize(),
         kb.initialize(),
     )
+
+    # Start metrics server in background
+    port = config.get("monitoring", {}).get("prometheus_port", 8000)
+    await metrics.start_server(port=port)
 
     # Run triage and monitor as parallel tasks
     await asyncio.gather(
@@ -116,9 +160,10 @@ async def run_interactive(config: dict, logger: logging.Logger):
         console.print("  3. Execute a playbook")
         console.print("  4. Search knowledge base")
         console.print("  5. Show SLA dashboard")
-        console.print("  6. Exit")
+        console.print("  6. Multi-tenant MSP dashboard")
+        console.print("  7. Exit")
 
-        choice = console.input("\n[bold yellow]Select option (1-6):[/bold yellow] ")
+        choice = console.input("\n[bold yellow]Select option (1-7):[/bold yellow] ")
 
         if choice == "1":
             ticket_text = console.input("Paste ticket description: ")
@@ -162,9 +207,37 @@ async def run_interactive(config: dict, logger: logging.Logger):
                 console.print(f"[cyan]{r['title']}[/cyan]: {r['content'][:200]}...")
 
         elif choice == "5":
-            console.print("[yellow]SLA Dashboard — Connect to Grafana at localhost:3000[/yellow]")
+            sla = SLADashboard(config)
+            demo_tickets = [
+                {"id": "TKT-001", "severity": "P1", "client_id": "default",
+                 "created_at": __import__("datetime").datetime.now(__import__("datetime").timezone.utc)},
+                {"id": "TKT-002", "severity": "P2", "client_id": "default",
+                 "created_at": __import__("datetime").datetime.now(__import__("datetime").timezone.utc)},
+            ]
+            metrics = sla.get_dashboard_metrics(demo_tickets)
+            table = Table(title="SLA Dashboard")
+            table.add_column("Metric", style="cyan")
+            table.add_column("Value", style="green")
+            table.add_row("Total Tickets", str(metrics["total_tickets"]))
+            table.add_row("Compliance Rate", f"{metrics['compliance_rate']}%")
+            table.add_row("Breaches", str(metrics["breached"]))
+            console.print(table)
 
         elif choice == "6":
+            msp = MultiTenantManager(config)
+            msp.register_tenant("client-1", "Acme Corp", "enterprise")
+            msp.register_tenant("client-2", "Beta Inc", "premium")
+            dashboard = msp.get_msp_dashboard()
+            table = Table(title="MSP Dashboard")
+            table.add_column("Tenant", style="cyan")
+            table.add_column("Tier", style="magenta")
+            table.add_column("Tickets", style="green")
+            for t in dashboard["tenants"]:
+                table.add_row(t["name"], t["tier"], str(t["stats"]["total_tickets"]))
+            console.print(table)
+            console.print(f"[bold]Average SLA Compliance:[/bold] {dashboard['avg_sla_compliance']}%")
+
+        elif choice == "7":
             console.print("[bold]Goodbye![/bold]")
             break
 
@@ -176,7 +249,7 @@ def main():
     parser.add_argument(
         "--mode",
         type=str,
-        choices=["triage", "monitor", "playbook", "kb", "all", "interactive"],
+        choices=["triage", "monitor", "playbook", "kb", "sla", "metrics", "all", "interactive"],
         default="triage",
         help="Agent mode to run"
     )
@@ -197,7 +270,7 @@ def main():
     args = parser.parse_args()
 
     logger = setup_logging(args.log_level)
-    logger.info(f"SSMSA v1.0.0 starting in mode: {args.mode}")
+    logger.info(f"SSMSA v1.1.0 starting in mode: {args.mode}")
 
     try:
         # Load configuration
@@ -213,6 +286,10 @@ def main():
             asyncio.run(run_playbook_engine(config, logger))
         elif args.mode == "kb":
             asyncio.run(run_kb_sync(config, logger))
+        elif args.mode == "sla":
+            asyncio.run(run_sla_dashboard(config, logger))
+        elif args.mode == "metrics":
+            asyncio.run(run_metrics_exporter(config, logger))
         elif args.mode == "all":
             asyncio.run(run_all(config, logger))
         elif args.mode == "interactive":
